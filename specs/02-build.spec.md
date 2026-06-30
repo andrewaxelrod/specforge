@@ -14,6 +14,7 @@ SpecForge turns a one-line business requirement into a grounded, human-approved 
 - **I4 — Revise is research-blind.** `revise` reads `draft` + `ungrounded` + `coverage_gaps` + `context_docs`, NEVER `research_context`. [§4 revise]
 - **I5 — HITL is side-effect-free before interrupt.** `human_approval` does NO writes/external calls before `interrupt()` — read-and-interrupt only (the node re-executes from its top on resume). [§7]
 - **I6 — No tools, no model-driven tool-calling.** No `@tool` / `StructuredTool` / `bind_tools` / `ToolNode` / `tools_condition` / `create_react_agent` anywhere. `deep_research` = plain async node calling Perplexity directly; `finalize` = plain `write_text`. Control flow lives entirely in graph edges + the router. [src: Tool note] [§5, §8]
+- **I7 — All models live, never stubbed, never fabricated.** Every model call in the product CLI is live — Anthropic (`generate_research_query`/`draft`/`judge`/`revise`), Perplexity (`deep_research`), Voyage (`retrieve` query embedding; the prebuilt index is cached vectors of live embeddings, not a stub). There is **no fixture/degraded fallback**: a terminal `deep_research` failure HALTS the run (fail loud, §5), the system never substitutes canned research. The judge ABSTAIN short-circuit (§4) skips an LLM call but returns a *principled* verdict, not fabricated output. [§4, §5, §7]
 
 ---
 
@@ -41,8 +42,9 @@ builder = StateGraph(AgentState)
 builder.add_node("retrieve", retrieve)
 builder.add_node("generate_research_query", generate_research_query)
 builder.add_node("deep_research", deep_research,             # async, see §5
-                 retry_policy=PPLX_RETRY, timeout=PPLX_TIMEOUT,
-                 error_handler=deep_research_error_handler)
+                 retry_policy=PPLX_RETRY, timeout=PPLX_TIMEOUT)
+                 # NO error_handler — on exhausted retries the node raises and the
+                 # run HALTS (no fixture fallback; never fabricate research). I7/§5
 builder.add_node("draft", draft)
 builder.add_node("judge", judge)
 builder.add_node("revise", revise)
@@ -111,10 +113,9 @@ class AgentState(TypedDict, total=False):
     revision_count: int         # bounded loop counter (draft resets to 0; revise +=1)
     approved: bool              # human verdict
     final_output: str           # path written (finalize writes)
-    # ── degraded-mode signal (deep_research fallback) — §5 ─────────────
-    degraded: bool              # research came from fixture, not live
-    degraded_reason: Optional[str]
-    research_source: Literal["live", "fixture"]
+    # ── deep_research idempotency (retry safety) — §5 ──────────────────
+    # NO degraded/research_source fields: deep_research has no fixture fallback;
+    # a terminal failure halts the run (fail loud, I7/§5).
     _perplexity_request_id: Optional[str]  # internal idempotency key (see §5 caveat)
 ```
 
@@ -270,9 +271,9 @@ url_to_meta = {r["url"]: r for r in search_results} # merge by URL for full prov
 
 **Provenance, not authority.** Keep citations in `research_context` (or a provenance side-field) for human spot-check only. They NEVER feed the judge (I1). [src: Tool note §5]
 
-### Resilience wiring (RetryPolicy / TimeoutPolicy / error_handler)
+### Resilience wiring (RetryPolicy / TimeoutPolicy)
 
-Imports: `from langgraph.types import RetryPolicy, TimeoutPolicy, Command, default_retry_on`; `from langgraph.errors import NodeError`. (Not `langgraph.pregel` — still re-exports but non-canonical.) Requires `langgraph>=1.2` for `TimeoutPolicy`/`error_handler=`/`set_node_defaults`. [src: Resilience note]
+Imports: `from langgraph.types import RetryPolicy, TimeoutPolicy, default_retry_on`. (Not `langgraph.pregel` — still re-exports but non-canonical.) Requires `langgraph>=1.2` for `TimeoutPolicy`/`set_node_defaults`. (No `Command`/`NodeError` here — those were for the removed `error_handler`.) [src: Resilience note]
 
 ```python
 PPLX_TIMEOUT = TimeoutPolicy(run_timeout=300.0, idle_timeout=60.0, refresh_on="auto")
@@ -294,35 +295,18 @@ def _pplx_retry_on(exc: BaseException) -> bool:
 ```
 [src: Resilience note]
 
-**Node body shape** — `async def deep_research(state, runtime) -> dict`. Read `runtime.execution_info.node_attempt` (1-indexed); if `attempt > 1` and `_perplexity_request_id` present, poll that in-flight job first (return on COMPLETED) before re-submitting. Otherwise submit, then poll up to `MAX_POLL_ATTEMPTS`, calling `runtime.heartbeat()` each poll. On COMPLETED return `{"research_context": …, "research_source": "live", "degraded": False}`; on FAILED/CANCELLED raise; on exhaustion raise `TimeoutError` (→ retry/handler decides). Rules:
+**Node body shape** — `async def deep_research(state, runtime) -> dict`. Read `runtime.execution_info.node_attempt` (1-indexed); if `attempt > 1` and `_perplexity_request_id` present, poll that in-flight job first (return on COMPLETED) before re-submitting. Otherwise submit, then poll up to `MAX_POLL_ATTEMPTS`, calling `runtime.heartbeat()` each poll. On COMPLETED return `{"research_context": …}`; on FAILED/CANCELLED raise; on exhaustion raise `TimeoutError`. There is **no `error_handler`** — a terminal failure propagates out of the graph and HALTS the run (see *Failure handling* below); the node never substitutes canned research. Rules:
 - **Do NOT wrap the node body in `asyncio.timeout()`** — redundant with `TimeoutPolicy`, interferes with LangGraph cancellation. `asyncio.timeout()` is fine inside helpers to cap individual round-trips. [src: Resilience note pitfall-orange]
 - **Do NOT `try/except`-swallow** transient exceptions — that defeats `RetryPolicy`. Only catch expected *non-retryable inline* conditions (e.g. a valid-but-empty result). [src: Resilience note]
 - (warning RED idempotency gap) Timeout clears partial writes → `_perplexity_request_id` written mid-node is lost → retry double-submits a billable job. Fix = commit the id from an upstream node / `runtime.store` before the long poll; acceptable at take-home scale. [src: Resilience note]
 
-### error_handler → fixture fallback + degraded wiring
+### Failure handling — fail loud, no fallback (I7)
 
-Fires **only after all retries are exhausted**. Loads the cached fixture, sets the degraded flags, reroutes forward. [src: Resilience note]
+**No `error_handler`, no fixture, no degraded mode.** Per product decision (I7 — no model is ever stubbed; the system never fabricates research), `deep_research` has no fallback path. The live Perplexity call is always attempted and retried first (`PPLX_RETRY` = 1 try + 1 retry); once retries are exhausted (or on a terminal `FAILED`/`CANCELLED`), the node raises. With **no `error_handler` attached**, the exception propagates out of the graph and the run HALTS — no draft is produced, no `outputs/spec.md` is written.
 
-```python
-def deep_research_error_handler(state: AgentState, error: NodeError) -> Command:
-    fixture = load_fixture(state.get("research_query", ""))   # reads FIXTURE_PATH json → data["output"]
-    # annotate the live trace (value only known at runtime)
-    rt = ls.get_current_run_tree()
-    if rt:
-        rt.metadata.update({"degraded_mode": True, "degraded_reason": str(error.error),
-                            "failed_node": error.node})
-        rt.tags.extend(["degraded", "fixture-fallback"])
-    return Command(
-        update={"research_context": fixture, "research_source": "fixture",
-                "degraded": True, "degraded_reason": str(error.error)},
-        goto="draft",                                         # forward to the generator
-    )
-```
-- `error_handler` signature is `(state, error: NodeError) -> Command`; `error.node` / `error.error` are the failed node + underlying exception; optional 3rd `config: RunnableConfig` injected if present. One handler per node, no nesting, handler failures bubble up with no net — keep it simple. [src: Resilience note]
-- `interrupt()` bypasses BOTH retry and error_handler (GraphBubbleUp) — irrelevant here since `deep_research` does not interrupt, but do not rely on retry/fallback around any `interrupt()`. [src: Resilience note]
-- Downstream gates on `state.get("degraded", False)` — e.g. `draft`/`finalize` append a "research degraded: fixture fallback" disclaimer. [src: Resilience note]
-
-**Fixture contract:** `load_fixture(query: str = "") -> str` reads `FIXTURE_PATH` JSON, returns `data.get("output", <fallback str>)`. `FIXTURE_PATH = Path(__file__).parent / "fixtures" / "deep_research_fixture.json"`. [src: Resilience note — INFERRED exact path/shape; confirm filename when building.]
+- The CLI (§7) catches the propagated exception at the run boundary, surfaces a clear `research failed — run aborted` message to the human, and exits non-zero. (This is an exception, **not** a `GraphInterrupt` — keep the two paths distinct; never bare-except inside a node, §7.)
+- Because the checkpointer persists state at each super-step (§3, `durability="sync"`), the human can re-invoke with the **same `thread_id`** to retry `deep_research` from its checkpoint once the upstream/API issue clears — a retry of the live call, not a stub.
+- `interrupt()` bypasses retry (GraphBubbleUp) — irrelevant here since `deep_research` does not interrupt. [src: Resilience note]
 
 (warning) The recency/mode params are documented on the sync `/v1/sonar` reference; confirm they're accepted on `/v1/async/sonar`. Full live-schema confirmation is §13 OPEN. [src: Tool note §5]
 
@@ -397,7 +381,6 @@ def human_approval(state: AgentState) -> dict:
         "ungrounded": state["ungrounded"],
         "coverage_gaps": state["coverage_gaps"],
         "judge_notes": state["judge_notes"],
-        "degraded": state.get("degraded", False),
         "grounding_signal": state.get("grounding_signal", "standards_matched"),  # surface ABSTAIN to the human
     })
     # everything below runs only AFTER the human responds:
@@ -603,8 +586,8 @@ Each footgun is stated inline in its body section with the fix; this is the prio
 - 🟠 Custom `retry_on` not falling through to `default_retry_on` drops the exclusion list — §5
 - 🟠 Redundant `asyncio.timeout()` in a `TimeoutPolicy` node interferes with cancellation — §5
 - 🟠 `try/except` swallowing transient errors defeats `RetryPolicy` — §5
-- 🟠 A raising `error_handler` bubbles up with no net — §5
 - 🟠 Default `RetryPolicy` (max_attempts=3 + backoff) on a stuck pplx job → ~400 s wall-clock — §5
+- 🟠 `deep_research` terminal failure HALTS the run by design (no fixture fallback, I7); CLI must surface it cleanly and not confuse it with a `GraphInterrupt` — §5, §7
 - 🟠 `cleanup="incremental"` leaves withdrawn standards retrievable — §6
 - 🟠 Embedding/normalization drift → silent query-time mismatch (manifest + fail-fast) — §6
 - 🟠 `config["run_id"]` as `str` silently dropped (pass a `uuid.UUID`) — §8
@@ -631,8 +614,6 @@ specforge/
 ├── company_docs/                  # hand-written standards (EXISTS: api-design/ engineering/ house-standards/ security/)
 ├── outputs/                       # finalize writes spec.md here (created at runtime)
 ├── index/                         # prebuilt FAISS: index.faiss + index.pkl + index_manifest.json
-├── fixtures/
-│   └── deep_research_fixture.json # {"output": "..."} fallback for degraded mode
 ├── src/specforge/
 │   ├── state.py                   # AgentState TypedDict (§2)
 │   ├── graph.py                   # builder, edges, compile (§2)
@@ -640,7 +621,7 @@ specforge/
 │   ├── nodes/
 │   │   ├── retrieve.py            # §6
 │   │   ├── generate_research_query.py  # §4 node 2
-│   │   ├── deep_research.py       # §5  (+ retry/timeout/error_handler + fixture loader)
+│   │   ├── deep_research.py       # §5  (+ retry/timeout; fail-loud, no fixture)
 │   │   ├── draft.py               # §4
 │   │   ├── judge.py               # §4 (+ JudgeVerdict, @traceable firewall sentinel §8)
 │   │   ├── route_after_judge.py   # §2 pure-Python routers (route_after_judge + route_after_approval)
@@ -665,7 +646,7 @@ specforge/
 `ANTHROPIC_API_KEY`, `PERPLEXITY_API_KEY`, `LANGSMITH_API_KEY`, `LANGSMITH_TRACING=true`, `LANGSMITH_PROJECT=specforge-prod`, `VOYAGE_API_KEY` (embedder).
 
 ### Pinned deps (pin exactly; checkpointer packages pinned SEPARATELY)
-- `langgraph>=1.2` (needs `TimeoutPolicy`, `error_handler=`, `set_node_defaults`, `runtime.execution_info`)
+- `langgraph>=1.2` (needs `TimeoutPolicy`, `set_node_defaults`, `runtime.execution_info`)
 - `langgraph-checkpoint-sqlite` (durable; `-postgres` if multi-replica) — **pin separately from `langgraph`** [§3, §10]
 - `langchain>=1.x`, `langchain-core`, `langchain-community` (FAISS vectorstore + indexing API)
 - `langchain-anthropic>=1.1.0`
@@ -696,7 +677,7 @@ python -m eval.run_eval
 
 **Wave 1 — leaf units (parallel after Wave 0):**
 - `T1.1` `retrieval/build_index.py` + `search.py` + `GroundingResult` (§6). Deps: T0.2. *Independent of LLM nodes.*
-- `T1.2` `nodes/deep_research.py` — node + `RetryPolicy`/`TimeoutPolicy`/`error_handler` + fixture loader; `fixtures/deep_research_fixture.json` (§5). Deps: T0.1, T0.2.
+- `T1.2` `nodes/deep_research.py` — node + `RetryPolicy`/`TimeoutPolicy`; on exhausted retries the node raises and the run HALTS — no `error_handler`, no fixture (I7/§5). Deps: T0.1, T0.2.
 - `T1.3` `nodes/judge.py` — `JudgeVerdict` + `with_structured_output(method="json_schema")` + `@traceable` firewall sentinel + ABSTAIN short-circuit on `grounding_matched is False` + eval-mode candidate grading (§4, §6, §8, §9, I1). Deps: T0.1.
 - `T1.4` `nodes/{generate_research_query,draft,revise}.py` — Claude calls; node 2 adaptive thinking (§4). Deps: T0.1, T0.2.
 - `T1.5` `nodes/route_after_judge.py` (`route_after_judge` + `route_after_approval`) (§2, I2) + `nodes/finalize.py` (§4). Deps: T0.1.
@@ -713,7 +694,7 @@ python -m eval.run_eval
 - `T3.2` `eval/evaluators.py` — `exact_set_match` + `precision_recall_f1_summary` (§9). Deps: schema only. *Parallel with T3.1.*
 - `T3.3` `eval/run_eval.py` — `grounding_judge_graph` (one-node judge wrapper) + `arun_judge` eval-adapter + `aevaluate(...)` (§9). Deps: T2.1, T3.1, T3.2.
 
-**Verification gates:** (a) trace shows judge input = `context_docs` only, no `research_context` (I1); (b) revise loop exits at `revision_count==2` (I2); (c) `human_approval` has zero pre-interrupt side effects (I5); (d) planted "rate limit 100 req/min" case lands in `ungrounded`; (e) recall ≥ 0.85 on the eval; (f) a rejected run writes **no** `outputs/spec.md` (`route_after_approval`→END); (g) a no-standards-matched requirement yields a judge ABSTAIN, not a flooded `ungrounded`.
+**Verification gates:** (a) trace shows judge input = `context_docs` only, no `research_context` (I1); (b) revise loop exits at `revision_count==2` (I2); (c) `human_approval` has zero pre-interrupt side effects (I5); (d) planted "rate limit 100 req/min" case lands in `ungrounded`; (e) recall ≥ 0.85 on the eval; (f) a rejected run writes **no** `outputs/spec.md` (`route_after_approval`→END); (g) a no-standards-matched requirement yields a judge ABSTAIN, not a flooded `ungrounded`; (h) a `deep_research` failure after retries HALTS the run with a surfaced error and writes no spec — no fixture/canned research is ever produced (I7).
 
 ---
 
@@ -729,6 +710,5 @@ The OPEN items below are **DECIDED values carrying a post-build verification ste
 - **(OPEN) Perplexity live schema** — decided: async `/v1/async/sonar`, `sonar-deep-research`, the enums in §5. Confirm model id, `reasoning_effort` enum, recency/mode params on the **async** endpoint, and citation/`search_results` shape against the live OpenAPI at `docs.perplexity.ai/api-reference/sonar-post`. §5
 - **(OPEN) `json_schema` resolves to native structured output** — decided: `method="json_schema"`. Verify in a LangSmith trace the judge call is native structured output (not a forced tool call); watch v1.1.0 `ProviderStrategy`. §4
 - **(OPEN) Embedder normalization** — decided: `voyage-3.5`, `normalize_L2=True`. Confirm the embedder emits unit-normalized vectors (the FAISS note's worked numbers assume it); also confirm whether `similarity_search_with_score` returns squared or non-squared L2 (the cosine relevance fn assumes non-squared). §6
-- **(INFERRED) Fixture path/shape** — `fixtures/deep_research_fixture.json` with `{"output": ...}`; confirm filename/JSON key when building. §5
 - **(INFERRED) Async idempotency gap** — `_perplexity_request_id` does not survive a node timeout (partial writes cleared); documented, acceptable at take-home scale. Full fix = commit the id from an upstream node / `runtime.store`. §5
 - **(NOTE) `override_relevance_score_fn`** — community practice, not an official `load_local` kwarg; verify against the installed `langchain-community`. §6
