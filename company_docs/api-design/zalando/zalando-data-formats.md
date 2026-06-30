@@ -1,0 +1,260 @@
+[[data-formats]]
+= REST Basics - Data formats
+
+
+[#238]
+== {MUST} use standard data formats
+
+https://github.com/OAI/OpenAPI-Specification/blob/main/versions/3.1.0.md#data-types[Open API]
+(based on https://tools.ietf.org/html/draft-bhutton-json-schema-validation-00#section-7.3[JSON Schema Validation vocabulary])
+defines formats from ISO and IETF standards for date/time, integers/numbers and binary data.
+You *must* use these formats, whenever applicable:
+
+[cols="10%,10%,40%,40%",options="header",]
+|=====================================================================
+| `OpenAPI type` | `OpenAPI format` | Specification | Example
+| `integer` | `int32` | 4 byte signed integer between pass:[-2<sup>31</sup>] and pass:[2<sup>31</sup>]-1 | `7721071004`
+| `integer` | `int64` | 8 byte signed integer between pass:[-2<sup>63</sup>] and pass:[2<sup>63</sup>]-1 | `772107100456824`
+| `integer` | `bigint` | arbitrarily large signed integer number | `77210710045682438959`
+| `number` | `float` | `binary32` single precision decimal number -- see {IEEE-754-2008}[IEEE 754-2008/ISO 60559:2011] | `3.1415927`
+| `number` | `double` | `binary64` double precision decimal number -- see {IEEE-754-2008}[IEEE 754-2008/ISO 60559:2011] | `3.141592653589793`
+| `number` | `decimal` | arbitrarily precise signed decimal number | `3.141592653589793238462643383279`
+| `string` | `byte` | `base64url` encoded byte following {RFC-7493}#section-4.4[RFC 7493 Section 4.4] | `"VA=="`
+| `string` | `binary` | `base64url` encoded byte sequence following {RFC-7493}#section-4.4[RFC 7493 Section 4.4]  | `"VGVzdA=="`
+| `string` | `date` | Local date syntactically defined as `full-date in {RFC-3339}[RFC 3339] as subset of https://tools.ietf.org/html/rfc3339#ref-ISO8601[ISO 8601] | `"2019-07-30"`
+| `string` | `time` | UTC time defined as full-time in {RFC-3339}[RFC 3339] as subset of https://tools.ietf.org/html/rfc3339#ref-ISO8601[ISO 8601] | `"06:43:40.252Z"`
+| `string` | `date-time` | UTC time defined in {RFC-3339}[RFC 3339] as subset of https://tools.ietf.org/html/rfc3339#ref-ISO8601[ISO 8601] |`"2019-07-30T06:43:40.252Z"`
+| `string` | `time-local` | non-UTC wall time syntactically defined as `partial-time` without `time-offset` in {RFC-3339}[RFC 3339]. It is typically complemented with a separate time-zone field. | `"06:43:40"`
+| `string` | `date-time-local` | Format `date` and `time-local` separated by `"T". It is typically complemented with a separate time-zone field.  |`"2019-07-30T06:43:40"`
+| `string` | `tz-id` | Time-zone id as defined by the https://en.wikipedia.org/wiki/List_of_tz_database_time_zones[IANA time zone database] standard (including daylight saving time definitions). |`"Europe/Berlin"`
+| `string` | `duration` | defined in {RFC-3339}[RFC 3339] according to https://tools.ietf.org/html/rfc3339#ref-ISO8601[ISO 8601], see also <<#127,rule #127>> for details. | `"P1DT3H4S"`
+| `string` | `period` | defined in {RFC-3339}[RFC 3339] according to https://tools.ietf.org/html/rfc3339#ref-ISO8601[ISO 8601], see also <<#127,rule #127>> for details. | `"2022-06-30T14:52:44/PT48H" "PT24H/2023-07-30T18:22:16.315Z" "2024-05-15T09:48:56/.."`
+| `string` | `password` |  | `"secret"`
+| `string` | `email` | {RFC-5322}[RFC 5322] | `"example@zalando.de"`
+| `string` | `idn-email` | {RFC-6531}[RFC 6531] | `"hello@bücher.example"`
+| `string` | `hostname` | {RFC-1034}[RFC 1034] | `"www.zalando.de"`
+| `string` | `idn-hostname` | {RFC-5890}[RFC 5890] | `"bücher.example"`
+| `string` | `ipv4` | {RFC-2673}[RFC 2673] | `"104.75.173.179"`
+| `string` | `ipv6` | {RFC-4291}[RFC 4291] | `"2600:1401:2::8a"`
+| `string` | `uri` | {RFC-3986}[RFC 3986] | `"https://www.zalando.de/"`
+| `string` | `uri-reference` | {RFC-3986}[RFC 3986] | `"/clothing/"`
+| `string` | `uri-template` | {RFC-6570}[RFC 6570] | `"/users/\{id\}"`
+| `string` | `iri` | {RFC-3987}[RFC 3987] | `"https://bücher.example/"`
+| `string` | `iri-reference` | {RFC-3987}[RFC 3987] | `"/damenbekleidung-jacken-mäntel/"`
+| `string` | <<144, `uuid`>> | {RFC-4122}[RFC 4122] | `"e2ab873e-b295-11e9-9c02-..."`
+| `string` | `json-pointer` | {RFC-6901}[RFC 6901] | `"/items/0/id"`
+| `string` | `relative-json-pointer` | https://tools.ietf.org/html/draft-handrews-relative-json-pointer[Relative JSON pointers] | `"1/id"`
+| `string` | `regex` | regular expressions as defined in {ECMA-262}[ECMA 262] | `"^[a-z0-9]+$"`
+|=====================================================================
+
+*Note:* Formats `bigint` and `decimal` have been added to the OpenAPI defined formats --
+see also <<171>> and <<169>> below.
+
+We add further OpenAPI formats that are useful especially in an e-commerce environment
+e.g. `language code`, `country code`, and `currency` based other ISO and IETF standards.
+You *must* use these formats, whenever applicable:
+
+[cols="10%,10%,40%,40%",options="header",]
+|=====================================================================
+| `OpenAPI type` | `format` | Specification | Example
+| `string` | `iso-639-1`| two letter language code -- see {ISO-639-1}[ISO 639-1]. Hint: In the past we used `iso-639` as format. | `"en"`
+| `string` | `bcp47` | multi letter language tag -- see {BCP47}[BCP 47]. It is a compatible extension of {ISO-639-1}[ISO 639-1] optionally with additional information for language usage, like region, variant, script. | `"en-DE"`
+| `string` | `iso-3166-alpha-2` | two letter country code -- see {ISO-3166-1-alpha-2}[ISO 3166-1 alpha-2]. Hint: In the past we used `iso-3166` as format. | `"GB"`  *Hint:* It is `"GB"`, not `"UK"`, even though `"UK"` has seen some use at Acme.
+| `string` | `iso-4217` | three letter currency code -- see {ISO-4217}[ISO 4217] | `"EUR"`
+| `string` | `gtin-13` | Global Trade Item Number -- see {GTIN}[GTIN] | `"5710798389878"`
+|=====================================================================
+
+*Remark:* Please note that this list of standard data formats is not exhaustive
+and everyone is encouraged to propose additions.
+
+
+[#171]
+== {MUST} define a format for number and integer types
+
+In <<238>> we added `bigint` and `decimal` to the OpenAPI defined formats.
+As an implication, you must always provide one of the formats `int32`, `int64`, `bigint`
+or `float`, `double`, `decimal` when you define an API property of
+JSON type `number` or `integer`.
+
+By this we prevent clients from guessing the precision incorrectly, and thereby
+changing the value unintentionally. The precision must be translated by clients
+and servers into the most specific language types; in Java, for instance, the `number`
+type with `decimal` format will translate into `BigDecimal` and `integer` type with
+`int32` format will translate to `int` or `Integer` Java types.
+
+
+[#239]
+=== {MUST} encode binary data in `base64url`
+
+You may expose binary data. You must use a standard media type and data format,
+if applicable -- see <<168, Rule 168>>. If no standard is available, you must define
+the binary data as `string` typed property with `binary` format using `base64url`
+encoding -- as also described in <<238>>.
+
+
+[#126]
+[#169]
+== {MUST} use standard formats for date and time properties
+
+As a specific case of <<238>>, you must use the `string` typed formats
+`date`, `time-local`, `date-time-local`, `time`, `date-time`, `duration`, or `period` for the definition of date and time properties.
+The formats are based on the standard {RFC-3339}[RFC 3339] internet profile which is a
+subset of https://tools.ietf.org/html/rfc3339#ref-ISO8601[ISO 8601].
+APIs {MUST} use the upper-case `T` as a separator between date and time and
+upper-case `Z` at the end when generating `time` or `date-time` -- as opposed to lower-case `t`,
+`z` which are also accepted in {RFC-3339}[RFC 3339]. 
+
+*Exception:* For passing date/time information via standard protocol headers,
+HTTP https://tools.ietf.org/html/rfc7231#section-7.1.1.1[RFC 7231] requires to
+follow the date and time specification used by the Internet Message Format
+https://tools.ietf.org/html/rfc5322[RFC 5322].
+
+As defined by the standard, `time` and `date-time` relates to UTC and may be optionally 
+equipped with an offset.However, we recommend to only use times without offsets, for example `2015-05-28T14:07:17Z`
+instead of `2015-05-28T14:07:17+00:00` or `2015-05-28T13:07:17+01:00`. 
+In particular, we recommend storing all dates consistently in UTC without offset. 
+It supports easy time comparisons, and from experience we learned that time
+offsets are not easy to understand, different to time-zones and often not correctly handled.
+Localization should be done locally by the services that provide
+user interfaces, if required.
+
+*Hint:* We discourage using numerical timestamps. It typically creates
+issues with precision, e.g. whether to represent a timestamp as 1460062925,
+1460062925000 or 1460062925.000. Using `date-time` strings avoid this ambiguity.
+
+
+[#255]
+== {SHOULD} use appropriate formats for date and time properties
+
+When using <<169, standard formats for date and time properties>> you should take the following into account:
+
+* `date-time` should be used where an exact point-in-time is required, 
+for instance, datetimes for supplier advice or specific processing events.
+It explicitly relates to UTC (with an optional numeric offset)
+avoiding misinterpretations and eliminating the need for additional time-zone 
+context to determine the exact point-in-time.
+Note, UTC times with offsets are different from local times supplemented 
+with a time-zone field which may include daylight saving times.
+* `date` should be used for properties where no exact point in time is required and day time-range is represented,
+for instance, document dates, birthdays, ETAs (estimated time of arrival).
+Without further context, `date` implies the time period from midnight to midnight in the local time zone.
+However, the timezone information can be provided as an additional field in `tz-id` format.
+* `time-local` and `date-time-local` are not related to UTC and without offset 
+or Locale information. A `date-time-local` field must be supplemented with an additional time-zone field 
+in `tz-id` format (which may include daylight saving time information) in order to define an exact point-in-time. 
+A `date-time-local` field is e.g. used as start date of international campaigns where the 
+time-zone is part of the market configuration determining the exact point-in-time.
+A `time-local` field represents local wall time and no exact point-in-time. It is e.g. used for the start time 
+of periodic events like shop opening hours, often supplemented with additional time-zone information.
+
+
+[#127]
+== {SHOULD} use standard formats for time duration and interval properties
+
+Properties and that are by design durations and time intervals should be
+represented as strings in the format defined by {ISO-8601}[ISO 8601]
+and the ({RFC-3339}#appendix-A[RFC 3339 Appendix A] grammar for `durations`
+and `periods` (the latter called time intervals in {ISO-8601}[ISO 8601]). ISO
+8601:1-2019 defines an  extension (`..`) to express open ended time intervals
+that are very convenient in searches and are included in the below
+{RFC-2234}[ABNF] grammar:
+
+[source,abnf]
+----
+   dur-second        = 1*DIGIT "S"
+   dur-minute        = 1*DIGIT "M" [dur-second]
+   dur-hour          = 1*DIGIT "H" [dur-minute]
+   dur-time          = "T" (dur-hour / dur-minute / dur-second)
+   dur-day           = 1*DIGIT "D"
+   dur-week          = 1*DIGIT "W"
+   dur-month         = 1*DIGIT "M" [dur-day]
+   dur-year          = 1*DIGIT "Y" [dur-month]
+   dur-date          = (dur-day / dur-month / dur-year) [dur-time]
+   duration          = "P" (dur-date / dur-time / dur-week)
+   
+   period-explicit   = iso-date-time "/" iso-date-time
+   period-start      = iso-date-time "/" (duration / "..")
+   period-end        = (duration / "..") "/" iso-date-time
+   period            = period-explicit / period-start / period-end
+----
+
+**Naming:** A time interval query parameter should use `<time-property>_between` instead
+of the parameter pair `<time-property>_before`/`<time-property>_after`, while
+properties providing a time interval should be named `<time-property>_interval`.
+
+
+[#128]
+[#170]
+== {MUST} use standard formats for country, language and currency properties
+
+As a specific case of <<238>> you must use the following standard formats:
+
+* Country codes: {ISO-3166-1-alpha-2}[ISO 3166-1-alpha-2] two letter country
+  codes indicated via format `iso-3166-alpha-2` in the OpenAPI specification.
+* Language codes: {ISO-639-1}[ISO 639-1] two letter language codes indicated
+  via format `iso-639-1` in the OpenAPI specification.
+* Language variant tags: {BCP47}[BCP 47] multi letter language tag indicated
+  via format `bcp47` in the OpenAPI specification. (It is a compatible extension
+  of {ISO-639-1}[ISO 639-1] with additional optional information for language
+  usage, like region, variant, script)
+* Currency codes:  {ISO-4217}[ISO 4217] three letter currency codes indicated
+  via format `iso-4217` in the OpenAPI specification.
+
+[#244]
+== {SHOULD} use content negotiation, if clients may choose from different resource representations
+
+In some situations the API supports serving different representations of a
+specific resource (at the same URL), e.g. JSON, PDF, TEXT, or HTML
+representations for an invoice resource. You should use
+https://en.wikipedia.org/wiki/Content_negotiation[content negotiation] to
+support clients specifying via the standard HTTP headers {Accept},
+{Accept-Language}, {Accept-Encoding} which representation is best suited for
+their use case, for example, which language of a document, representation /
+content format, or content encoding. You <<172>> like `application/json` or
+`application/pdf` for defining the content format in the {Accept} header.
+
+
+[#144]
+== {SHOULD} only use UUIDs if necessary
+
+Generating IDs can be a scaling problem in high frequency and near real time
+use cases. UUIDs solve this problem, as they can be generated without
+collisions in a distributed, non-coordinated way and without additional server
+round trips.
+
+However, they also come with some disadvantages:
+
+* pure technical key without meaning; not ready for naming or name scope
+  conventions that might be helpful for pragmatic reasons, e.g. we learned to
+  use names for product attributes, instead of UUIDs
+* less usable, because...
+** cannot be memorized and easily communicated by humans
+** harder to use in debugging and logging analysis
+** less convenient for consumer facing usage
+* quite long: readable representation requires 36 characters and comes with
+  higher memory and bandwidth consumption
+* not ordered along their creation history and no indication of used id volume
+* may be in conflict with additional backward compatibility support of legacy ids
+
+UUIDs should be avoided when not needed for large scale id generation. Instead,
+for instance, server side support with id generation can be preferred ({POST}
+on id resource, followed by idempotent {PUT} on entity resource). Usage of
+UUIDs is especially discouraged as primary keys of master and configuration
+data, like brand-ids or attribute-ids which have low id volume but widespread
+steering functionality.
+
+Please be aware that sequential, strictly monotonically increasing numeric
+identifiers may reveal critical, confidential business information, like order
+volume, to non-privileged clients.
+
+In any case, we should always use string rather than number type for
+identifiers. This gives us more flexibility to evolve the identifier naming
+scheme. Accordingly, if used as identifiers, UUIDs should not be qualified
+using a format property.
+
+Hint: Usually, random UUID is used - see UUID version 4 in {RFC-4122}[RFC 4122].
+Though UUID version 1 also contains leading timestamps it is not reflected by
+its lexicographic sorting. This deficit is addressed by
+https://github.com/alizain/ulid[ULID] (Universally Unique Lexicographically
+Sortable Identifier). You may favour ULID instead of UUID, for instance, for
+pagination use cases ordered along creation time.
