@@ -214,6 +214,8 @@ class JudgeVerdict(BaseModel):
 ```
 The judge node maps `verdict` → state fields and returns; it makes **no routing decision** (I2). Judge prompt carves out user-driven *what* requirements ("upload CSV") so only convention-level *how* claims are graded. [overview §judge]
 
+**Grade against the standard's *value*, not just its topic.** A claim is `ungrounded` when no retrieved standard backs **the specific assertion** — this includes a claim that *contradicts* a retrieved standard (e.g. draft "rate limit 100 req/min" vs `ACME-SEC-004`'s ratified 240 req/min: the standard is retrieved and on-topic, but it does not back "100", so → `ungrounded`). The prompt must NOT treat "a same-topic standard was retrieved" as grounding. This is what gate (d) and several `_DEMO-CLAIMS.md` rows (pagination, timestamps) exercise.
+
 **ABSTAIN short-circuit (§6 no-match).** If `state["grounding_matched"] is False` (retrieve found no standard above threshold), the judge returns the ABSTAIN verdict directly — `{"ungrounded": [], "coverage_gaps": [], "grounded_map": {}, "judge_notes": "ABSTAIN: no_standards_matched"}` — and makes **no LLM call**. With empty `context_docs` there is nothing to ground against, so grading would only manufacture false `ungrounded` flags (the "flood" the overview warns of). `route_after_judge` then treats it as clean → human, who reads the abstention in `judge_notes` / the interrupt payload (§7). The short-circuit still reads `draft` + `context_docs` only (I1).
 
 ### `draft` / `revise`
@@ -330,6 +332,8 @@ def deep_research_error_handler(state: AgentState, error: NodeError) -> Command:
 
 `retrieve` is the only non-generative call: FAISS similarity search over `company_docs/` (subdirs: `api-design/`, `engineering/`, `house-standards/`, `security/`). Embeddings only, no LLM. [overview §retrieve]
 
+(warning RED) **Index only the standards subdirs — exclude the top-level `_`-prefixed meta files.** `company_docs/_DEMO-CLAIMS.md` is the **eval answer key** (draft claim → expected verdict → governing standard) and `company_docs/_SOURCES.md` is attribution. If either is embedded, a query retrieves the answer key into `context_docs` and silently corrupts both production grounding and the eval. `build_index` MUST restrict the corpus to the four subdirs (or glob `company_docs/**/*.md` then drop any path whose filename starts with `_`). [§10]
+
 **Embedding model: ship `voyage-3.5`** (Anthropic-recommended; the overview's lead choice). Set `VOYAGE_API_KEY`; pin in `index_manifest.json.embedding_model`. **The chosen model must be pinned exactly** (name + version) — index identity = embedding model + dim + normalization, and drift fails *silently* at query time. [src: FAISS note] (The FAISS note's worked config uses `BAAI/bge-large-en-v1.5` via HuggingFace; the pinning discipline transfers.) Confirm the embedder's normalization story (§13 OPEN).
 
 ### The two pitfalls that break thresholds
@@ -372,7 +376,7 @@ above = [(d, s) for d, s in candidates if s >= RELEVANCE_THRESHOLD]
 
 ### Index build, versioning, embedding pin
 
-- **Prebuilt-and-committed (or artifact-stored) frozen index** — never build at eval-run time, for bit-identical eval runs. Rebuild only when source-corpus SHA-256 changes. [src: FAISS note]
+- **Prebuilt-and-committed (or artifact-stored) frozen index** — never build at eval-run time, for bit-identical eval runs. Rebuild only when source-corpus SHA-256 changes. [src: FAISS note] The `source_corpus_sha256` (and the document loader) cover **only** the four standards subdirs — the excluded `_`-prefixed meta files must not affect the corpus hash or land in the index (see corpus-scope warning above).
 - `save_local` writes `<name>.faiss` + `<name>.pkl`. `load_local(..., allow_dangerous_deserialization=True, distance_strategy=EUCLIDEAN_DISTANCE, normalize_L2=True)` — the flag is **required** (pickle executes arbitrary code); only on trusted self-built indexes. [src: FAISS note]
 - **Sidecar `index_manifest.json`** co-versions the index: `embedding_model`, `normalize_embeddings`, `distance_strategy`, `normalize_L2`, `source_corpus_sha256`, `num_documents`, `langchain_community_version`, `faiss_cpu_version`, `index_version`, `build_timestamp`. Validate at load (assert `embedding_model` + `normalize_embeddings` match expected, fail fast). [src: FAISS note]
 - For hash-driven rebuilds use the LangChain indexing API with **`cleanup="full"`** (NOT `"incremental"` — incremental does not delete docs whose source was removed, leaving withdrawn standards retrievable, dangerous for a sole-authority corpus). `from langchain_core.indexing import index` + `SQLRecordManager`; set `force_update=True` when the embedding model changes. Don't mix the indexing API with a manually built index. [src: FAISS note]
@@ -490,7 +494,9 @@ The eval validates the **judge's grounding/hallucination detection**. Positive c
 
 ### Labeled dataset schema + size
 - **30 examples** baseline (range 25–50; below 20 variance dominates). Stratified: grounded-clean 8–10, mix(1–2 ungrounded) 10–15, majority-ungrounded 8–10, edge-cases 5–8. [src: Eval note]
-- Includes the overview's headline planted-recall case: a draft asserting "rate limit 100 req/min" with no supporting standard → must land in `ungrounded`. [overview §What to watch]
+- **Seed the dataset from `company_docs/_DEMO-CLAIMS.md`** — the authored answer key (draft claim → expected verdict → governing standard) is the gold-label source, NOT the inferred example I/O below. Its rows already give the strata: 4 grounded, 4 ungrounded (incl. the headline case + three other contradictions), and 1 coverage-gap. Expand to 30 around these seeds.
+- The headline planted-recall case is **"rate limit 100 req/min"**, which is **ungrounded because it contradicts the ratified `ACME-SEC-004` (240 req/min)** — NOT because nothing governs rate-limiting. Retrieval returns SEC-004 (`grounding_matched=True`), so the judge must flag a claim that *contradicts* a retrieved standard, not merely one with no retrieved standard. Must land in `ungrounded` (gate (d)). [overview §What to watch]
+- Include the separation-thesis **coverage-gap** case from the same sheet: "HIPAA-compliant for PHI audit controls" — no standard governs it → `coverage_gaps`, and it is exactly what `generate_research_query` should surface for the research channel to fill (without that context ever reaching the judge, I1).
 
 ```python
 # per example
@@ -592,6 +598,7 @@ Each footgun is stated inline in its body section with the fix; this is the prio
 - 🔴 `InMemorySaver` loses all checkpoints on restart (durable/HITL unusable) — §3
 - 🔴 FAISS L2-vs-cosine sign inversion; `DistanceStrategy.COSINE` silently no-ops — §6
 - 🔴 `similarity_score_threshold` retriever double-filters (#21419) — §6
+- 🔴 Indexing the top-level `_`-prefixed meta files (`_DEMO-CLAIMS.md` = eval answer key, `_SOURCES.md`) leaks gold labels into `context_docs` → corrupts grounding + eval (restrict corpus to the four subdirs) — §6
 - 🟠 Reordering/conditionalizing `interrupt()` across deploys misroutes resume values (by index) — §7
 - 🟠 Custom `retry_on` not falling through to `default_retry_on` drops the exclusion list — §5
 - 🟠 Redundant `asyncio.timeout()` in a `TimeoutPolicy` node interferes with cancellation — §5
