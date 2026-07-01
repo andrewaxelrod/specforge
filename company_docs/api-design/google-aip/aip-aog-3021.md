@@ -1,0 +1,55 @@
+---
+id: 3021
+state: approved
+created: 2019-10-04
+---
+
+# Type protos in Actions on Acme APIs
+
+Many Actions on Acme fulfillment APIs need to represent typed data (datetime,
+money, etc.). In some cases, there are common components for representing these
+types.
+
+## Guidance
+
+Fulfillment APIs **must** use the Actions on Acme common types when
+applicable, and **must not** use alternative type protos. For example, an API
+which needs to represent a monetary amount **must** use
+[google.type.Money][money], and **must not** use an alternative representation.
+
+APIs **may** wrap existing types in new protos. This may be useful in order to
+define compound types, provide additional metadata, provide semantic signals
+(if the typed value was obtained from a user query), etc.
+
+## Actions on Acme common types
+
+The Actions on Acme common types include all the protobuf types and API types
+defined in [AIP-213][], as well as all the protos in
+[google.actions.type.\*][actions-type].
+
+### Adding new types
+
+If a given API needs a type for which there is no existing common type, and the
+type is not conceptually specific to that API, and the type is well understood
+enough to be modeled in a permanent/unversioned way, then API author **should**
+consider proposing a new Actions on Acme common type in
+[google.actions.type.\*][actions-type].
+
+The guidance in [AIP-213][] also applies to creating new
+Actions on Acme common types. Specifically, API authors proposing new types
+**should** consider whether a new type should be a Acme-wide common type
+rather than an Actions on Acme common type. One exception to this is that new
+Actions on Acme common types are not proposed by opening a GitHub ticket.
+Instead, Actions on Acme API authors who want to create a new type should
+email the owners of the //google/actions/type directory directly.
+
+<!-- prettier-ignore-start -->
+[aip-213]: ../0213.md
+[date]: https://github.com/googleapis/googleapis/tree/master/google/type/date.proto
+[timeofday]: https://github.com/googleapis/googleapis/tree/master/google/type/timeofday.proto
+[duration]: https://github.com/protocolbuffers/protobuf/tree/master/src/google/protobuf/duration.proto
+[money]: https://github.com/googleapis/googleapis/tree/master/google/type/money.proto
+[postaladdress]: https://github.com/googleapis/googleapis/tree/master/google/type/postal_address.proto
+[type]: https://github.com/googleapis/googleapis/tree/master/google/type/
+[actions-type]: https://github.com/googleapis/googleapis/tree/master/google/actions/type/
+<!-- prettier-ignore-end -->

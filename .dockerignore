@@ -1,0 +1,39 @@
+# Build context for the SpecForge image — keep it small, and keep secrets out.
+
+# ── VCS / Docker / tooling ──────────────────────────────────────────────
+.git
+.gitignore
+.dockerignore
+Dockerfile
+
+# ── local Python env & caches (never ship these — .venv is hundreds of MB) ──
+.venv
+venv
+env
+**/__pycache__
+*.py[cod]
+.pytest_cache
+.ruff_cache
+.mypy_cache
+
+# ── secrets — MUST stay out of the image (real keys live in .env) ───────
+.env
+.env.*
+!.env.example
+
+# ── runtime artifacts (regenerated in-container or bind-mounted) ────────
+outputs
+specforge_checkpoints.sqlite
+specforge_checkpoints.sqlite-*
+
+# ── editor / OS / agent cruft ───────────────────────────────────────────
+.DS_Store
+**/.DS_Store
+.claude
+.vscode
+.idea
+
+# ── docs not needed at runtime (README.md is KEPT — pip reads it for metadata) ──
+tracibility.md
+use-case.md
+INSTRUCTION.MD
