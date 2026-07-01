@@ -1,0 +1,12 @@
+{
+  "index_version": "v1",
+  "build_timestamp": "2026-07-01T13:18:57.630118+00:00",
+  "embedding_model": "voyage-3.5",
+  "normalize_embeddings": true,
+  "distance_strategy": "EUCLIDEAN_DISTANCE",
+  "normalize_L2": true,
+  "source_corpus_sha256": "c8309835b930ed0d6a1021e60ae30f322091df2b6c2ecaa5809d4067ee94dd3f",
+  "num_documents": 244,
+  "langchain_community_version": "0.4.2",
+  "faiss_cpu_version": "1.14.3"
+}

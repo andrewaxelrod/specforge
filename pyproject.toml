@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "specforge"
+version = "0.1.0"
+description = "Turn a one-line business requirement into a grounded, human-approved spec (LangGraph)."
+readme = "README.md"
+requires-python = ">=3.10"                     # 3.9 dropped in LangGraph/LangChain v1.0 (§11)
+license = { text = "MIT" }
+authors = [{ name = "SpecForge" }]
+
+dependencies = [
+    # ── LangGraph core + checkpointer (pin the checkpointer SEPARATELY, §3/§10) ──
+    "langgraph>=1.2",                          # TimeoutPolicy, set_node_defaults, runtime.execution_info
+    "langgraph-checkpoint-sqlite>=2.0",        # durable single-process (AsyncSqliteSaver)
+    # ── LangChain ──
+    "langchain>=1.0",
+    "langchain-core>=1.0",
+    "langchain-community>=0.3",                # FAISS vectorstore + indexing API
+    "langchain-anthropic>=1.4.1",              # output_config kwarg (adaptive thinking + effort), §4
+    "langchain-voyageai>=0.1",                 # VoyageAIEmbeddings wrapper (§6)
+    # ── retrieval / embeddings ──
+    "faiss-cpu>=1.8",
+    "voyageai>=0.3",                           # voyage-3.5 embeddings client
+    # ── external research ──
+    "perplexityai>=0.10",                      # SDK exception types (§5)
+    "httpx>=0.27",
+    # ── observability + eval ──
+    "langsmith>=0.2.0",                        # summary scores in UI (#830)
+    "openevals>=0.2.0",                        # optional LLM meta-judge (§9)
+    # ── typing / models ──
+    "pydantic>=2.6",
+    "typing_extensions>=4.10",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.23"]
+
+[project.scripts]
+specforge = "specforge.cli:main"
+specforge-build-index = "specforge.retrieval.build_index:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
